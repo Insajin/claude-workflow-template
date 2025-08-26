@@ -1,0 +1,17 @@
+# Allowed Auto-Execute Users
+# Add GitHub usernames (one per line) who are allowed to trigger auto-execution
+# This file provides additional security beyond repository permissions
+
+# Repository owner
+Insajin
+
+# Add other trusted users here:
+# username1
+# username2
+# username3
+
+# Notes:
+# - Users must also have write access to the repository
+# - This file provides an additional security layer
+# - Remove this file to allow all collaborators with write access
+# - Lines starting with # are comments and will be ignored

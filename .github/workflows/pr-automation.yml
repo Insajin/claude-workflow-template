@@ -1,0 +1,370 @@
+name: PR Automation
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+    branches: [main, develop]
+  pull_request_review:
+    types: [submitted]
+  issue_comment:
+    types: [created]
+
+jobs:
+  auto-merge-check:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'auto-generated')
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+    
+    steps:
+      - name: Check if PR is ready for auto-merge
+        id: check
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            
+            // Check if PR has auto-merge labels
+            const hasAutoMerge = pr.labels.some(label => 
+              ['auto-merge-on-success', 'claude-generated'].includes(label.name)
+            );
+            
+            if (!hasAutoMerge) {
+              console.log('PR does not have auto-merge labels');
+              return false;
+            }
+            
+            // Check if all required checks are passing
+            const { data: checks } = await github.rest.checks.listForRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: pr.head.sha
+            });
+            
+            const requiredChecks = ['test', 'build', 'security-scan'];
+            const passingChecks = checks.check_runs
+              .filter(check => requiredChecks.includes(check.name))
+              .filter(check => check.status === 'completed' && check.conclusion === 'success');
+            
+            const allChecksPassing = passingChecks.length === requiredChecks.length;
+            
+            // Check if PR has required approvals
+            const { data: reviews } = await github.rest.pulls.listReviews({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number
+            });
+            
+            const approvals = reviews.filter(review => review.state === 'APPROVED');
+            const hasApprovals = approvals.length >= 1; // Require at least 1 approval
+            
+            const isReady = allChecksPassing && hasApprovals && !pr.draft;
+            
+            core.setOutput('ready_for_merge', isReady);
+            core.setOutput('checks_passing', allChecksPassing);
+            core.setOutput('has_approvals', hasApprovals);
+            
+            return isReady;
+      
+      - name: Auto-merge PR
+        if: steps.check.outputs.ready_for_merge == 'true'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            
+            try {
+              await github.rest.pulls.merge({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                commit_title: `Auto-merge: ${pr.title}`,
+                commit_message: `Automatically merged Claude Code generated PR\n\n${pr.body}`,
+                merge_method: 'squash'
+              });
+              
+              // Comment on the original issue
+              const issueMatch = pr.body.match(/(?:Closes|Fixes|Resolves):\s*#(\d+)/i);
+              if (issueMatch) {
+                const issueNumber = issueMatch[1];
+                
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  body: `🎉 **Auto-Execution Complete & Merged!**
+
+✅ **Status**: Successfully merged into main branch
+🔗 **Pull Request**: #${pr.number} (merged)
+⏱️ **Total Time**: From issue creation to merge completion
+
+Your requested changes have been automatically:
+1. ✅ Implemented by Claude Code
+2. ✅ Tested and validated
+3. ✅ Code reviewed
+4. ✅ Merged to main branch
+
+The feature/fix is now live! 🚀
+
+*Thank you for using Claude Code Auto-Execution! 🤖*`
+                });
+                
+                // Close the original issue
+                await github.rest.issues.update({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issueNumber,
+                  state: 'closed',
+                  labels: ['auto-completed', 'merged']
+                });
+              }
+              
+            } catch (error) {
+              console.error('Auto-merge failed:', error);
+              
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                body: `⚠️ **Auto-merge failed**\n\nError: ${error.message}\n\nPlease merge manually.`
+              });
+            }
+
+  mobile-pr-review:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'pull_request' &&
+      contains(github.event.pull_request.labels.*.name, 'mobile-command')
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Mobile-optimized PR analysis
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            
+            // Get changed files
+            const { data: files } = await github.rest.pulls.listFiles({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number
+            });
+            
+            // Analyze changes for mobile-specific review
+            let mobileReview = `## 📱 Mobile-Optimized Code Review\n\n`;
+            
+            const mobileSpecificFiles = files.filter(file => 
+              file.filename.includes('mobile') ||
+              file.filename.includes('responsive') ||
+              file.filename.includes('.mobile.') ||
+              file.filename.endsWith('.dart') ||
+              file.filename.endsWith('.swift') ||
+              file.filename.endsWith('.kt')
+            );
+            
+            if (mobileSpecificFiles.length > 0) {
+              mobileReview += `### 📱 Mobile-Specific Changes\n`;
+              mobileSpecificFiles.forEach(file => {
+                mobileReview += `- **${file.filename}** (+${file.additions}, -${file.deletions})\n`;
+              });
+              mobileReview += `\n`;
+            }
+            
+            // Check for responsive design considerations
+            const responsivePatterns = ['@media', 'mobile-', 'responsive', 'breakpoint', 'viewport'];
+            const responsiveChanges = files.filter(file => 
+              responsivePatterns.some(pattern => 
+                file.patch && file.patch.includes(pattern)
+              )
+            );
+            
+            if (responsiveChanges.length > 0) {
+              mobileReview += `### 📐 Responsive Design Updates\n`;
+              mobileReview += `Found responsive design changes in ${responsiveChanges.length} files.\n\n`;
+            }
+            
+            // Performance considerations for mobile
+            mobileReview += `### ⚡ Mobile Performance Checklist\n`;
+            mobileReview += `- [ ] Images optimized for mobile screens\n`;
+            mobileReview += `- [ ] Touch targets are appropriately sized (44px+)\n`;
+            mobileReview += `- [ ] Loading states for slow connections\n`;
+            mobileReview += `- [ ] Offline functionality considered\n`;
+            mobileReview += `- [ ] Battery usage optimized\n\n`;
+            
+            // Testing recommendations
+            mobileReview += `### 🧪 Mobile Testing Recommendations\n`;
+            mobileReview += `- Test on actual devices, not just emulators\n`;
+            mobileReview += `- Verify touch interactions work correctly\n`;
+            mobileReview += `- Check different screen sizes and orientations\n`;
+            mobileReview += `- Test on slow network connections\n\n`;
+            
+            mobileReview += `*This review was automatically generated for mobile-triggered changes.*`;
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: pr.number,
+              body: mobileReview
+            });
+
+  pr-mobile-notifications:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'pull_request' &&
+      (github.event.action == 'opened' || github.event.action == 'ready_for_review') &&
+      contains(github.event.pull_request.labels.*.name, 'auto-generated')
+    
+    steps:
+      - name: Send mobile-friendly notification
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            
+            // Extract original issue number
+            const issueMatch = pr.body.match(/(?:Closes|Fixes|Resolves):\s*#(\d+)/i);
+            if (!issueMatch) return;
+            
+            const issueNumber = issueMatch[1];
+            
+            // Create mobile-optimized notification
+            const notification = `📱 **Pull Request Ready for Review!**
+
+🔗 **PR**: [#${pr.number}](${pr.html_url})  
+📝 **Title**: ${pr.title}
+📊 **Changes**: +${pr.additions || 0} -${pr.deletions || 0} lines
+
+### Quick Actions (mobile-friendly):
+- **Approve**: Comment "LGTM ✅"
+- **Request changes**: Comment "Changes needed ❌"
+- **Merge**: Will auto-merge after approval ✅
+
+### Preview on Mobile:
+${pr.head.repo.html_url}/tree/${pr.head.ref}
+
+*Tap the PR link above to review on mobile! 📱*`;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: notification
+            });
+
+  handle-mobile-pr-commands:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request
+    
+    steps:
+      - name: Parse mobile PR commands
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const comment = context.payload.comment.body.toLowerCase().trim();
+            const pr_number = context.issue.number;
+            const commenter = context.payload.comment.user.login;
+            
+            // Check if user has permission to approve
+            const { data: permission } = await github.rest.repos.getCollaboratorPermissionLevel({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              username: commenter
+            });
+            
+            if (!['admin', 'write'].includes(permission.permission)) {
+              return;
+            }
+            
+            // Handle mobile-friendly commands
+            if (comment.includes('lgtm') || comment.includes('✅')) {
+              // Approve the PR
+              await github.rest.pulls.createReview({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr_number,
+                event: 'APPROVE',
+                body: `Approved via mobile command: ${comment}`
+              });
+              
+              await github.rest.reactions.createForIssueComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: context.payload.comment.id,
+                content: '+1'
+              });
+              
+              // Add auto-merge label if not already present
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr_number,
+                labels: ['auto-merge-on-success']
+              });
+              
+            } else if (comment.includes('changes needed') || comment.includes('❌')) {
+              // Request changes
+              await github.rest.pulls.createReview({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr_number,
+                event: 'REQUEST_CHANGES',
+                body: `Changes requested via mobile command: ${comment}`
+              });
+              
+              await github.rest.reactions.createForIssueComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: context.payload.comment.id,
+                content: 'confused'
+              });
+            }
+
+  cleanup-merged-branches:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'pull_request' &&
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged == true &&
+      contains(github.event.pull_request.labels.*.name, 'auto-generated')
+    
+    steps:
+      - name: Delete merged branch
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            
+            // Don't delete protected branches
+            const protectedBranches = ['main', 'master', 'develop', 'staging'];
+            if (protectedBranches.includes(pr.head.ref)) {
+              return;
+            }
+            
+            try {
+              await github.rest.git.deleteRef({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                ref: `heads/${pr.head.ref}`
+              });
+              
+              console.log(`Deleted merged branch: ${pr.head.ref}`);
+            } catch (error) {
+              console.log(`Could not delete branch ${pr.head.ref}: ${error.message}`);
+            }

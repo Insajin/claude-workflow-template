@@ -1,0 +1,306 @@
+name: Mobile Commands Handler
+
+on:
+  issue_comment:
+    types: [created, edited]
+
+jobs:
+  handle-mobile-commands:
+    runs-on: ubuntu-latest
+    if: |
+      !github.event.issue.pull_request &&
+      !github.event.comment.user.bot
+    permissions:
+      issues: write
+      contents: write
+      pull-requests: write
+    
+    steps:
+      - name: Parse mobile commands
+        id: parse
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const comment = context.payload.comment.body;
+            const commands = [];
+            
+            // Parse various command formats
+            const patterns = [
+              // English commands
+              { regex: /\/claude-do\s+(.+)/gi, type: 'execute', lang: 'en' },
+              { regex: /\/fix\s+(.+)/gi, type: 'fix', lang: 'en' },
+              { regex: /\/implement\s+(.+)/gi, type: 'implement', lang: 'en' },
+              { regex: /\/test\s+(.+)/gi, type: 'test', lang: 'en' },
+              { regex: /\/docs\s+(.+)/gi, type: 'docs', lang: 'en' },
+              
+              // Korean commands
+              { regex: /\/실행\s+(.+)/gi, type: 'execute', lang: 'ko' },
+              { regex: /\/수정\s+(.+)/gi, type: 'fix', lang: 'ko' },
+              { regex: /\/구현\s+(.+)/gi, type: 'implement', lang: 'ko' },
+              { regex: /\/테스트\s+(.+)/gi, type: 'test', lang: 'ko' },
+              { regex: /\/문서\s+(.+)/gi, type: 'docs', lang: 'ko' },
+              
+              // Quick actions
+              { regex: /🤖\s*(.+)/gi, type: 'quick_execute', lang: 'any' },
+              { regex: /자동실행:\s*(.+)/gi, type: 'auto_execute', lang: 'ko' },
+              { regex: /auto:\s*(.+)/gi, type: 'auto_execute', lang: 'en' },
+              
+              // Priority commands
+              { regex: /\/urgent\s+(.+)/gi, type: 'execute', priority: 'critical', lang: 'en' },
+              { regex: /\/긴급\s+(.+)/gi, type: 'execute', priority: 'critical', lang: 'ko' },
+              
+              // Agent-specific commands
+              { regex: /\/backend\s+(.+)/gi, type: 'execute', agent: 'golang-fiber-backend', lang: 'en' },
+              { regex: /\/frontend\s+(.+)/gi, type: 'execute', agent: 'nextjs-frontend-engineer', lang: 'en' },
+              { regex: /\/mobile\s+(.+)/gi, type: 'execute', agent: 'flutter-flame-game-dev', lang: 'en' },
+              { regex: /\/백엔드\s+(.+)/gi, type: 'execute', agent: 'golang-fiber-backend', lang: 'ko' },
+              { regex: /\/프론트\s+(.+)/gi, type: 'execute', agent: 'nextjs-frontend-engineer', lang: 'ko' },
+              { regex: /\/모바일\s+(.+)/gi, type: 'execute', agent: 'flutter-flame-game-dev', lang: 'ko' }
+            ];
+            
+            for (const pattern of patterns) {
+              let match;
+              while ((match = pattern.regex.exec(comment)) !== null) {
+                commands.push({
+                  type: pattern.type,
+                  content: match[1].trim(),
+                  priority: pattern.priority || 'medium',
+                  agent: pattern.agent || 'general-purpose',
+                  language: pattern.lang,
+                  raw: match[0]
+                });
+              }
+            }
+            
+            core.setOutput('commands', JSON.stringify(commands));
+            core.setOutput('hasCommands', commands.length > 0);
+            return commands;
+      
+      - name: Acknowledge command
+        if: steps.parse.outputs.hasCommands == 'true'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const commands = JSON.parse('${{ steps.parse.outputs.commands }}');
+            
+            await github.rest.reactions.createForIssueComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: context.payload.comment.id,
+              content: 'rocket'
+            });
+            
+            const commandList = commands.map(cmd => 
+              `• **${cmd.type}**: ${cmd.content} (${cmd.agent})`
+            ).join('\n');
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `🤖 **Mobile Command Detected**
+
+**Commands to execute:**
+${commandList}
+
+Starting execution... This may take a few minutes.
+
+*Triggered from mobile comment*`
+            });
+      
+      - name: Execute commands
+        if: steps.parse.outputs.hasCommands == 'true'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const commands = JSON.parse('${{ steps.parse.outputs.commands }}');
+            
+            // Add labels based on commands
+            const labels = ['mobile-command', 'auto-execute'];
+            const agents = [...new Set(commands.map(c => c.agent).filter(a => a !== 'general-purpose'))];
+            
+            if (agents.length > 0) {
+              const agentLabels = agents.map(agent => {
+                switch(agent) {
+                  case 'golang-fiber-backend': return 'agent:backend';
+                  case 'nextjs-frontend-engineer': return 'agent:frontend';
+                  case 'flutter-flame-game-dev': return 'agent:mobile';
+                  case 'qa-engineer': return 'agent:qa';
+                  case 'technical-documentation-writer': return 'agent:docs';
+                  default: return 'agent:multi';
+                }
+              });
+              labels.push(...agentLabels);
+            }
+            
+            // Add priority labels
+            const priorities = [...new Set(commands.map(c => c.priority))];
+            if (priorities.length === 1 && priorities[0] !== 'medium') {
+              labels.push(`priority:${priorities[0]}`);
+            }
+            
+            // Add type labels based on command types
+            const types = [...new Set(commands.map(c => c.type))];
+            const typeLabels = types.map(type => {
+              switch(type) {
+                case 'fix': return 'type:bug';
+                case 'implement': return 'type:feature';
+                case 'test': return 'type:test';
+                case 'docs': return 'type:docs';
+                default: return null;
+              }
+            }).filter(Boolean);
+            
+            labels.push(...typeLabels);
+            
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: labels
+            });
+            
+            // Update issue title if it doesn't have [AUTO] prefix
+            const issue = context.payload.issue;
+            if (!issue.title.toLowerCase().startsWith('[auto]')) {
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                title: `[AUTO] ${issue.title}`
+              });
+            }
+      
+      - name: Trigger auto-execution workflow
+        if: steps.parse.outputs.hasCommands == 'true'
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            // The auto-execute.yml workflow will be triggered by the labels we just added
+            console.log('Auto-execution workflow will be triggered by the added labels');
+
+  handle-quick-reactions:
+    runs-on: ubuntu-latest
+    if: |
+      !github.event.issue.pull_request &&
+      !github.event.comment.user.bot
+    
+    steps:
+      - name: Handle emoji reactions as commands
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const comment = context.payload.comment.body;
+            const reactionCommands = {
+              '🚀': { action: 'execute', message: 'Quick execute triggered!' },
+              '🔧': { action: 'fix', message: 'Quick fix triggered!' },
+              '✨': { action: 'implement', message: 'Quick implementation triggered!' },
+              '🧪': { action: 'test', message: 'Quick test creation triggered!' },
+              '📚': { action: 'docs', message: 'Quick documentation update triggered!' }
+            };
+            
+            // Check if comment contains only emoji (mobile quick action)
+            const emojiOnly = comment.trim().match(/^[\u{1F000}-\u{1F6FF}\u{1F900}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]+$/u);
+            
+            if (emojiOnly) {
+              const emoji = comment.trim();
+              if (reactionCommands[emoji]) {
+                const cmd = reactionCommands[emoji];
+                
+                await github.rest.reactions.createForIssueComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: context.payload.comment.id,
+                  content: 'eyes'
+                });
+                
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  body: `📱 **Mobile Quick Action**: ${cmd.message}
+
+*Emoji command: ${emoji}*
+
+I'll ${cmd.action} this issue automatically. Please wait for the results!`
+                });
+                
+                // Add appropriate labels
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: context.issue.number,
+                  labels: ['mobile-quick-action', 'auto-execute']
+                });
+              }
+            }
+
+  mobile-help:
+    runs-on: ubuntu-latest
+    if: |
+      !github.event.issue.pull_request &&
+      contains(github.event.comment.body, '/help') ||
+      contains(github.event.comment.body, '/도움') ||
+      contains(github.event.comment.body, '/?')
+    
+    steps:
+      - name: Show mobile help
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `📱 **Mobile Commands Help**
+
+## Quick Commands (English)
+- \`/claude-do [task]\` - Execute any task
+- \`/fix [description]\` - Fix a bug
+- \`/implement [feature]\` - Add new feature
+- \`/test [component]\` - Add tests
+- \`/docs [topic]\` - Update documentation
+
+## Quick Commands (한국어)
+- \`/실행 [작업내용]\` - 작업 실행
+- \`/수정 [버그설명]\` - 버그 수정
+- \`/구현 [기능설명]\` - 기능 구현
+- \`/테스트 [대상]\` - 테스트 추가
+- \`/문서 [주제]\` - 문서 업데이트
+
+## Agent-Specific Commands
+- \`/backend [task]\` - Backend work
+- \`/frontend [task]\` - Frontend work  
+- \`/mobile [task]\` - Mobile app work
+- \`/백엔드 [작업]\` - 백엔드 작업
+- \`/프론트 [작업]\` - 프론트엔드 작업
+- \`/모바일 [작업]\` - 모바일 앱 작업
+
+## Priority Commands
+- \`/urgent [task]\` - Critical priority
+- \`/긴급 [작업]\` - 긴급 우선순위
+
+## Quick Emoji Actions 
+Just comment with:
+- 🚀 = Execute
+- 🔧 = Fix
+- ✨ = Implement
+- 🧪 = Test
+- 📚 = Docs
+
+## Examples
+\`\`\`
+/claude-do fix login button not working
+/구현 다크모드 토글 버튼
+/backend add user authentication API
+🚀 (quick execute)
+\`\`\`
+
+*These commands work great on mobile! 📱*`
+            });

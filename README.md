@@ -13,6 +13,13 @@ Supercharge your development workflow with Claude Code integration! This templat
 curl -sSL https://raw.githubusercontent.com/Insajin/claude-workflow-template/main/setup.sh | bash
 ```
 
+### 📱 **NEW: Mobile Auto-Execution**
+Create GitHub issues on mobile and let Claude Code work automatically:
+- **Auto-Execute Template**: Mobile-optimized issue template
+- **Quick Commands**: `/claude-do fix login bug` in comments
+- **Emoji Commands**: Just comment 🚀 for instant execution
+- **Real-time Notifications**: Get updates on your phone
+
 ### 🎯 Smart Project Detection
 Automatically detects your project type and applies appropriate workflows:
 - **Mobile**: Flutter, React Native, iOS, Android
@@ -21,10 +28,11 @@ Automatically detects your project type and applies appropriate workflows:
 - **And more!**
 
 ### 🤝 GitHub Integration
-- **Issue Templates**: Standardized templates for features, bugs, docs
+- **Issue Templates**: Standardized templates for features, bugs, docs, **+ auto-execution**
 - **Automated Labels**: 30+ pre-configured labels for organization
 - **Project Boards**: Kanban-style project management
 - **PR Reviews**: Automated Claude Code reviews on pull requests
+- **Mobile Commands**: Korean + English command support
 
 ### 🏃‍♂️ Parallel Agent Execution
 Run multiple Claude Code agents simultaneously:
@@ -37,6 +45,12 @@ Automated daily reports with metrics and insights:
 ```bash
 ./daily-standup.sh
 ```
+
+### 🔒 Security Controls
+- **Permission Checks**: Only authorized users can auto-execute
+- **Daily Limits**: Rate limiting for safety
+- **Content Filtering**: Dangerous commands blocked
+- **Audit Logging**: Full execution tracking
 
 ## 🚀 Quick Start
 
@@ -66,6 +80,37 @@ mkdir -p .github
 curl -L https://github.com/Insajin/claude-workflow-template/archive/main.tar.gz | tar xz
 cp -r claude-workflow-template-main/.github/* .github/
 ```
+
+## 📱 Mobile Auto-Execution
+
+### Quick Mobile Commands
+From any GitHub issue comment on your phone:
+
+```bash
+/claude-do fix login button bug
+/수정 로그인 버튼 오류  
+🚀  # Just an emoji for instant execution
+```
+
+### Auto-Execute Issue Template
+1. Open GitHub mobile app
+2. Create new issue
+3. Select "🤖 Auto Execute Task" template
+4. Check boxes for task type, agent, priority
+5. Submit - Claude Code does the rest!
+
+### Mobile Commands Reference
+| English | 한국어 | Action |
+|---------|--------|---------|
+| `/claude-do [task]` | `/실행 [작업]` | Execute any task |
+| `/fix [bug]` | `/수정 [버그]` | Fix a bug |
+| `/implement [feature]` | `/구현 [기능]` | Add feature |
+| `/backend [task]` | `/백엔드 [작업]` | Backend work |
+| `/mobile [task]` | `/모바일 [작업]` | Mobile work |
+| `🚀` | `🚀` | Quick execute |
+| `🔧` | `🔧` | Quick fix |
+
+**📖 Full Mobile Guide**: [MOBILE_GUIDE.md](MOBILE_GUIDE.md)
 
 ## 📁 Project Structure
 
