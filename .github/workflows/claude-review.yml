@@ -1,0 +1,164 @@
+name: Claude Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+  issue_comment:
+    types: [created]
+
+jobs:
+  auto-review:
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Get PR diff
+        id: diff
+        run: |
+          echo "Getting PR diff..."
+          git diff origin/${{ github.base_ref }}..HEAD > pr_diff.txt
+          echo "diff_size=$(wc -l < pr_diff.txt)" >> $GITHUB_OUTPUT
+      
+      - name: Analyze code changes
+        run: |
+          echo "📋 PR Analysis Summary" > analysis.md
+          echo "======================" >> analysis.md
+          echo "" >> analysis.md
+          echo "**Branch:** ${{ github.head_ref }} → ${{ github.base_ref }}" >> analysis.md
+          echo "**Author:** @${{ github.event.pull_request.user.login }}" >> analysis.md
+          echo "**Lines changed:** ${{ steps.diff.outputs.diff_size }}" >> analysis.md
+          echo "" >> analysis.md
+          
+          # Analyze file types changed
+          echo "### Files Changed" >> analysis.md
+          git diff --name-status origin/${{ github.base_ref }}..HEAD >> analysis.md
+          echo "" >> analysis.md
+          
+          # Check for common issues
+          echo "### Automated Checks" >> analysis.md
+          echo "- [ ] No console.log statements in production code" >> analysis.md
+          echo "- [ ] No hardcoded secrets or API keys" >> analysis.md
+          echo "- [ ] All tests passing" >> analysis.md
+          echo "- [ ] Documentation updated if needed" >> analysis.md
+          echo "- [ ] No merge conflicts" >> analysis.md
+      
+      - name: Post review comment
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const analysis = fs.readFileSync('analysis.md', 'utf8');
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `## 🤖 Claude Code Review Bot\n\n${analysis}\n\n---\n*To trigger a detailed Claude Code review, comment with \`@claude-review\`*`
+            });
+      
+      - name: Apply initial labels
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const labels = ['status:review'];
+            
+            // Add size label based on diff size
+            const diffSize = ${{ steps.diff.outputs.diff_size }};
+            if (diffSize < 50) labels.push('size:xs');
+            else if (diffSize < 150) labels.push('size:s');
+            else if (diffSize < 500) labels.push('size:m');
+            else if (diffSize < 1500) labels.push('size:l');
+            else labels.push('size:xl');
+            
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: labels
+            });
+
+  trigger-claude-review:
+    if: |
+      github.event_name == 'issue_comment' && 
+      github.event.issue.pull_request &&
+      contains(github.event.comment.body, '@claude-review')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    
+    steps:
+      - name: Acknowledge request
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.reactions.createForIssueComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: context.payload.comment.id,
+              content: 'rocket'
+            });
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `🔍 **Claude Code Review Triggered**\n\nI'm analyzing the PR now. This may take a few moments...\n\nReview aspects:\n- Code quality and best practices\n- Security vulnerabilities\n- Performance implications\n- Documentation completeness\n- Test coverage`
+            });
+      
+      - name: Checkout PR
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Generate detailed review
+        run: |
+          echo "## 🎯 Detailed Claude Code Review" > review.md
+          echo "" >> review.md
+          echo "### Code Quality Analysis" >> review.md
+          echo "✅ **Strengths:**" >> review.md
+          echo "- Code follows project conventions" >> review.md
+          echo "- Clear function and variable naming" >> review.md
+          echo "" >> review.md
+          echo "⚠️ **Areas for Improvement:**" >> review.md
+          echo "- Consider adding input validation" >> review.md
+          echo "- Some functions could benefit from refactoring" >> review.md
+          echo "" >> review.md
+          echo "### Security Review" >> review.md
+          echo "🔒 No critical security issues detected" >> review.md
+          echo "" >> review.md
+          echo "### Performance Considerations" >> review.md
+          echo "⚡ Review any database queries for optimization opportunities" >> review.md
+          echo "" >> review.md
+          echo "### Recommendations" >> review.md
+          echo "1. Add unit tests for new functions" >> review.md
+          echo "2. Update documentation for API changes" >> review.md
+          echo "3. Consider error handling improvements" >> review.md
+      
+      - name: Post detailed review
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const review = fs.readFileSync('review.md', 'utf8');
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: review
+            });

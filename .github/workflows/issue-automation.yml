@@ -1,0 +1,203 @@
+name: Issue Automation
+
+on:
+  issues:
+    types: [opened, labeled, assigned, closed]
+  pull_request:
+    types: [opened, closed]
+
+jobs:
+  auto-triage:
+    if: github.event_name == 'issues' && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    
+    steps:
+      - name: Add triage label
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: ['needs-triage', 'status:todo']
+            });
+      
+      - name: Post welcome message
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const issue = context.payload.issue;
+            const isFeature = issue.title.includes('[FEATURE]');
+            const isBug = issue.title.includes('[BUG]');
+            const isDocs = issue.title.includes('[DOCS]');
+            const isDevOps = issue.title.includes('[DEVOPS]');
+            
+            let agentSuggestion = 'multi';
+            if (isFeature) agentSuggestion = 'frontend/backend';
+            else if (isBug) agentSuggestion = 'qa';
+            else if (isDocs) agentSuggestion = 'docs';
+            else if (isDevOps) agentSuggestion = 'devops';
+            
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `Thanks for creating this issue! 🎉\n\n**Suggested Claude Code agent assignment:** \`agent:${agentSuggestion}\`\n\nThis issue will be triaged and prioritized soon. Use the following commands in comments:\n- \`/priority high|medium|low\` - Set priority\n- \`/assign @username\` - Assign to someone\n- \`/agent backend|frontend|qa|docs|devops\` - Assign to Claude Code agent\n- \`/estimate xs|s|m|l|xl\` - Set size estimate`
+            });
+
+  process-commands:
+    if: github.event_name == 'issues' && github.event.action == 'commented'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    
+    steps:
+      - name: Parse commands
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const comment = context.payload.comment.body;
+            const issue = context.payload.issue;
+            
+            // Priority command
+            if (comment.includes('/priority')) {
+              const priority = comment.match(/\/priority (high|medium|low|critical)/)?.[1];
+              if (priority) {
+                // Remove old priority labels
+                const currentLabels = issue.labels.map(l => l.name);
+                const priorityLabels = currentLabels.filter(l => l.startsWith('priority:'));
+                for (const label of priorityLabels) {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: issue.number,
+                    name: label
+                  });
+                }
+                // Add new priority label
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  labels: [`priority:${priority}`]
+                });
+              }
+            }
+            
+            // Agent assignment command
+            if (comment.includes('/agent')) {
+              const agent = comment.match(/\/agent (backend|frontend|qa|docs|devops|multi)/)?.[1];
+              if (agent) {
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  labels: [`agent:${agent}`]
+                });
+              }
+            }
+            
+            // Size estimate command
+            if (comment.includes('/estimate')) {
+              const size = comment.match(/\/estimate (xs|s|m|l|xl)/)?.[1];
+              if (size) {
+                // Remove old size labels
+                const currentLabels = issue.labels.map(l => l.name);
+                const sizeLabels = currentLabels.filter(l => l.startsWith('size:'));
+                for (const label of sizeLabels) {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: issue.number,
+                    name: label
+                  });
+                }
+                // Add new size label
+                await github.rest.issues.addLabels({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: issue.number,
+                  labels: [`size:${size}`]
+                });
+              }
+            }
+
+  update-project-board:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    
+    steps:
+      - name: Move to appropriate column
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const labels = context.payload.issue?.labels || context.payload.pull_request?.labels || [];
+            const labelNames = labels.map(l => l.name);
+            
+            // Status-based automation
+            if (labelNames.includes('status:in-progress')) {
+              console.log('Issue moved to In Progress');
+              // Here you would integrate with GitHub Projects API
+            } else if (labelNames.includes('status:review')) {
+              console.log('Issue moved to Review');
+            } else if (labelNames.includes('status:done')) {
+              console.log('Issue moved to Done');
+            }
+            
+            // Log the action for debugging
+            console.log(`Event: ${context.eventName}`);
+            console.log(`Action: ${context.payload.action}`);
+            console.log(`Labels: ${labelNames.join(', ')}`);
+
+  link-pr-to-issue:
+    if: github.event_name == 'pull_request' && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    
+    steps:
+      - name: Find and link related issues
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const pr = context.payload.pull_request;
+            const body = pr.body || '';
+            
+            // Find issue references in PR body
+            const issueRefs = body.match(/#(\d+)/g) || [];
+            const fixesPattern = /(?:fixes|closes|resolves)\s+#(\d+)/gi;
+            const fixes = [...body.matchAll(fixesPattern)].map(m => m[1]);
+            
+            if (fixes.length > 0) {
+              // Update linked issues
+              for (const issueNum of fixes) {
+                try {
+                  await github.rest.issues.update({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: parseInt(issueNum),
+                    labels: ['status:review']
+                  });
+                  
+                  await github.rest.issues.createComment({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: parseInt(issueNum),
+                    body: `🔗 PR #${pr.number} has been opened to address this issue.`
+                  });
+                } catch (e) {
+                  console.log(`Could not update issue #${issueNum}: ${e.message}`);
+                }
+              }
+            }
